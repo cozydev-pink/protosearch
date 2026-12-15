@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-package pink.cozydev.protosearch.analysis
+package pink.cozydev.protosearch.laika
 
 import cats.syntax.all.*
 import cats.effect.{Async, Resource}
 import fs2.{Chunk, Stream}
-import laika.api.format.{BinaryPostProcessor, Formatter, TwoPhaseRenderFormat, RenderFormat}
+import laika.api.format.{BinaryPostProcessor, Formatter, RenderFormat, TwoPhaseRenderFormat}
 import laika.ast.*
 import laika.io.model.{BinaryOutput, RenderedTreeRoot}
 import laika.api.builder.OperationConfig
@@ -29,8 +29,14 @@ import laika.theme.Theme
 import java.io.OutputStream
 import pink.cozydev.protosearch.{Field, IndexBuilder, MultiIndex}
 import laika.io.model.RenderedDocument
+import pink.cozydev.protosearch.analysis.Analyzer
 
-class IndexFormat(val configKeys: List[String])
+/**
+ * Laika binary format for protosearch indexes of Laika sites.
+ * @param excludePaths
+ *   A list of `Path`s to exclude from the index.
+ */
+class IndexFormat(val configKeys: List[String], val excludePaths: List[Path])
     extends TwoPhaseRenderFormat[Formatter, BinaryPostProcessor.Builder] {
 
   override def description: String = "Protosearch Index"
@@ -40,7 +46,7 @@ class IndexFormat(val configKeys: List[String])
   val baseFields: List[(Field, RenderedDocument => String)] = List(
     (Field("body", analyzer, true, true, true), d => d.content),
     (Field("title", analyzer, true, true, true), d => renderTitle(d.title, d.path)),
-    (Field("path", analyzer, true, true, false), d => renderPath(d)),
+    (Field("path", analyzer, true, true, false), d => renderPath(d))
   )
 
   val configFields: List[(Field, RenderedDocument => String)] = configKeys.map { key =>
@@ -50,16 +56,16 @@ class IndexFormat(val configKeys: List[String])
         .getOpt[ConfigValue](key)
         .map {
           case Some(value) => renderConfigValue(value)
-          case None => "" // sadly we don't really support optional values yet
+          case None        => "" // sadly we don't really support optional values yet
         }
         .getOrElse("") // further sadness: we don't really support errors
     (field, getter)
   }
 
   def renderConfigValue(value: ConfigValue): String = value match {
-    case sv: SimpleValue => sv.render
+    case sv: SimpleValue    => sv.render
     case ArrayValue(values) => values.map(renderConfigValue).mkString(" ")
-    case _ => "" // because we can't return None yet
+    case _                  => "" // because we can't return None yet
   }
 
   val allFields: List[(Field, RenderedDocument => String)] = baseFields ++ configFields
@@ -69,23 +75,33 @@ class IndexFormat(val configKeys: List[String])
   def prepareTree(tree: DocumentTreeRoot): Either[Throwable, DocumentTreeRoot] =
     Right(tree) // no-op
 
-  /** Post processor that produces the final result based on the interim format.
-    */
+  /**
+   * Post processor that produces the final result based on the interim format.
+   */
   def postProcessor: BinaryPostProcessor.Builder = new BinaryPostProcessor.Builder {
 
     def build[F[_]: Async](config: Config, theme: Theme[F]): Resource[F, BinaryPostProcessor[F]] =
       Resource.pure[F, BinaryPostProcessor[F]](new BinaryPostProcessor[F] {
 
         def process(
-            result: RenderedTreeRoot[F],
-            output: BinaryOutput[F],
-            config: OperationConfig,
+          result: RenderedTreeRoot[F],
+          output: BinaryOutput[F],
+          config: OperationConfig
         ): F[Unit] = {
-          val docs = result.allDocuments.toList
+          val docs = excludePaths match {
+            case Nil => result.allDocuments
+            // rendered documents have .txt extension, because they're now "plaintext" so we compare with stripped suffixes
+            case one :: Nil =>
+              result.allDocuments.filterNot(d => d.path.withoutSuffix.isSubPath(one.withoutSuffix))
+            case paths =>
+              result.allDocuments.filterNot(d =>
+                paths.exists(p => d.path.withoutSuffix.isSubPath(p.withoutSuffix))
+              )
+          }
 
           val index = IndexBuilder
             .of[RenderedDocument](allFields.head, allFields.tail: _*)
-            .fromList(docs)
+            .fromList(docs.toList)
 
           val indexBytes = MultiIndex.codec
             .encode(index)
@@ -110,14 +126,23 @@ class IndexFormat(val configKeys: List[String])
   private def renderTitle(title: Option[SpanSequence], path: Path): String =
     title match {
       case Some(span) => span.extractText
-      case None => path.name
+      case None       => path.name
     }
 
   private def renderPath(doc: RenderedDocument): String =
-    doc.path.withoutSuffix.toString
+    doc.path.withoutSuffix.toString().stripPrefix("/")
 
 }
+object IndexFormat {
+  /* Laika binary format for protosearch index of all docs in a Laika site */
+  val default: IndexFormat = new IndexFormat(Nil, Nil)
 
-object IndexFormat extends IndexFormat(Nil) {
-  def withConfigKeys(keys: List[String]): IndexFormat = new IndexFormat(keys)
+  def withConfigKeys(keys: List[String]): IndexFormat = new IndexFormat(keys, Nil)
+
+  /**
+   * Laika binary format for protosearch index of docs in a Laika site.
+   * @param excludePaths
+   *   A list of `Path`s to exlude from the index.
+   */
+  def apply(excludePaths: List[Path]): IndexFormat = new IndexFormat(Nil, excludePaths)
 }

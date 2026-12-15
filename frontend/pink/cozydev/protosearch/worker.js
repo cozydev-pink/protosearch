@@ -19,18 +19,48 @@ const maybeQuery = urlParams.get("q")
 
 const querierPromise = getQuerier(index)
 
-async function searchIt(query) {
+const searchOptions = ["size", "skip", "highlightFields", "resultFields"]
+
+async function searchIt(request) {
   const querier = await querierPromise
-  return querier.search(query)
+  return querier.search(
+    request.query,
+    ...searchOptions.map(option => request[option])
+  )
 }
 
-onmessage = async function(e) {
-  const query = e.data || '' // empty strings become undefined somehow ...
-  this.postMessage(await searchIt(query))
+const waitMs = 100
+let timeoutId = null
+let lastRequest = {query: ""}
+
+function post(request) {
+  lastRequest = request
+  if (timeoutId) clearTimeout(timeoutId)
+  timeoutId = setTimeout(async () => {
+    timeoutId = null
+    postMessage(await searchIt(lastRequest))
+  }, waitMs)
+}
+
+async function flush(request) {
+  if (timeoutId) {
+    clearTimeout(timeoutId)
+    timeoutId = null
+  }
+  postMessage(await searchIt(request))
+}
+
+onmessage = function(e) {
+  const request = {...e.data, query: e.data.query || ''}
+  if (request.flush) {
+    flush(request)
+  } else {
+    post(request)
+  }
 }
 
 if (maybeQuery == undefined) {
-  searchIt("warmup")
+  searchIt({query: "warmup", size: 1})
 }
 // If it is defined, search.js is going to call us as soon as we return
 // So we skip the warmup

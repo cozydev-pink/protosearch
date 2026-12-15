@@ -22,18 +22,18 @@ import pink.cozydev.protosearch.internal.QueryIteratorSearch
 import fixtures.BookIndex
 
 class ScorerSuite extends munit.FunSuite {
-  import BookIndex.{Book, allBooks}
+  import BookIndex.{allBooks, Book}
 
   val analyzer = Analyzer.default
 
   val index = IndexBuilder
     .of[Book](
       (Field("title", analyzer, true, true, true), _.title),
-      (Field("author", analyzer, true, true, false), _.author),
+      (Field("author", analyzer, true, true, false), _.author)
     )
     .fromList(allBooks)
 
-  val searcher = QueryIteratorSearch(index, ScoreFunction.tfIdf)
+  val searcher = QueryIteratorSearch(index, ScoreFunction.tfIdf(index.numDocs))
 
   def score(q: String, topN: Int = 10): Either[String, List[(Int, Float)]] =
     QueryParser

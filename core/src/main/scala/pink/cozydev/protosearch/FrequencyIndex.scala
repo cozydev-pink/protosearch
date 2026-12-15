@@ -28,9 +28,9 @@ import pink.cozydev.protosearch.internal.ConstantScoreQueryIterator
 import java.util.regex.Pattern
 
 sealed abstract class FrequencyIndex private (
-    val termDict: TermDictionary,
-    private val tfData: Array[FrequencyPostingsList],
-    val numDocs: Int,
+  val termDict: TermDictionary,
+  private val tfData: Array[FrequencyPostingsList],
+  val numDocs: Int
 ) extends Index {
 
   val numTerms = termDict.numTerms
@@ -93,7 +93,7 @@ sealed abstract class FrequencyIndex private (
 }
 object FrequencyIndex {
   import scala.collection.mutable.{TreeMap => MMap}
-  import scodec.{Codec, codecs}
+  import scodec.{codecs, Codec}
 
   def apply(docs: Iterable[Iterable[String]]): FrequencyIndex = {
     val termPostingsMap = new MMap[String, FrequencyPostingsBuilder].empty
@@ -108,14 +108,15 @@ object FrequencyIndex {
     }
     val keys = ArrayBuilder.make[String]
     val values = ArrayBuilder.make[FrequencyPostingsList]
-    val size = termPostingsMap.size
-    keys.sizeHint(size)
-    values.sizeHint(size)
+    val numTerms = termPostingsMap.size
+    val numDocs = docId - 1 // because we started at 1
+    keys.sizeHint(numTerms)
+    values.sizeHint(numTerms)
     termPostingsMap.foreach { case (k, v) =>
       keys += k
       values += v.toFrequencyPostingsList
     }
-    new FrequencyIndex(new TermDictionary(keys.result()), values.result(), docId) {}
+    new FrequencyIndex(new TermDictionary(keys.result()), values.result(), numDocs) {}
   }
 
   val codec: Codec[FrequencyIndex] = {
@@ -128,7 +129,7 @@ object FrequencyIndex {
       .as[(Int, Array[FrequencyPostingsList], TermDictionary)]
       .xmap(
         { case (numDocs, tfData, terms) => new FrequencyIndex(terms, tfData, numDocs) {} },
-        ti => (ti.numDocs, ti.tfData, ti.termDict),
+        ti => (ti.numDocs, ti.tfData, ti.termDict)
       )
   }
 }

@@ -18,7 +18,9 @@ package pink.cozydev.protosearch.internal
 
 import pink.cozydev.protosearch.ScoreFunction
 
-/** A non-empty array of postings for a single term. */
+/**
+ * A non-empty array of postings for a single term.
+ */
 final class FrequencyPostingsList private[internal] (private val postings: Array[Int]) {
 
   def queryIterator(scorer: ScoreFunction): QueryIterator = new QueryIterator {
@@ -29,7 +31,7 @@ final class FrequencyPostingsList private[internal] (private val postings: Array
     def currentDocId: Int = currDocId
 
     def currentScore: Float =
-      scorer(postings(docIndex + 1), currDocId, numDocs)
+      scorer(postings(docIndex + 1), numDocs)
 
     private def hasNext = (docIndex + 2) < max || docIndex == -2
 
@@ -49,8 +51,8 @@ final class FrequencyPostingsList private[internal] (private val postings: Array
 
 }
 object FrequencyPostingsList {
-  import scodec.{Codec, codecs}
-  import scodec.codecs._
+  import scodec.{codecs, Codec}
+  import scodec.codecs.*
   import pink.cozydev.protosearch.codecs.IndexCodecs
 
   val codec: Codec[FrequencyPostingsList] = {
@@ -60,17 +62,17 @@ object FrequencyPostingsList {
       .arrayOfN(codecs.vint, codecs.vint)
       .xmap(
         arr => new FrequencyPostingsList(arr),
-        p => p.postings,
+        p => p.postings
       )
   }
 }
 final class FrequencyPostingsBuilder {
-
   // cat ->          // "cat" appears in 2 documents
   // 4, 3,           // doc 4, 3 times
   // 7, 1,           // doc 7, once
   // cat array:
   // 4, 3, 7, 1
+
   private[this] var buffer = new Array[Int](16)
   private[this] var length = 0
 
@@ -110,17 +112,20 @@ final class FrequencyPostingsBuilder {
   }
 }
 
-/** A stateful reader for `PositionalPostingsList`s, tracking the `currentDocId` and
-  * `currentPosition` as it iterates through the postings.
-  */
-private[internal] abstract class PositionalPostingsReader {
+/**
+ * A stateful reader for `PositionalPostingsList`s, tracking the `currentDocId` and
+ * `currentPosition` as it iterates through the postings.
+ */
+abstract private[internal] class PositionalPostingsReader {
   def currentDocId: Int
   def currentPosition: Int
 
-  /** Advances until `docId` or greater if possible, skipping docs less than `docId`.
-    * Does not advance if already at `docId`.
-    * @return new `currentDocId` value
-    */
+  /**
+   * Advances until `docId` or greater if possible, skipping docs less than `docId`. Does not
+   * advance if already at `docId`.
+   * @return
+   *   new `currentDocId` value
+   */
   def advance(docId: Int): Int
 
   def currentFrequency: Int
@@ -129,26 +134,31 @@ private[internal] abstract class PositionalPostingsReader {
 
   def hasNextPosition: Boolean
 
-  /** Advances and returns the next position if possible, returns -1 if there are no remaining positions.
-    *
-    * @return new `currentPosition` value
-    */
+  /**
+   * Advances and returns the next position if possible, returns -1 if there are no remaining
+   * positions.
+   *
+   * @return
+   *   new `currentPosition` value
+   */
   def nextPosition(): Int
   def nextPosition(target: Int): Int
 }
 
-/** A non-empty array of postings for a single term. */
+/**
+ * A non-empty array of postings for a single term.
+ */
 final class PositionalPostingsList private[internal] (private val postings: Array[Int]) {
 
   def queryIterator(scorer: ScoreFunction): QueryIteratorWithPositions =
     new QueryIteratorWithPositions {
-      private[this] var docIndex = 0
-      private[this] var posIndex = 2
-      private[this] val numDocs = postings.size / 3 // TODO WRONG, need to save numDocs in array
+      private[this] var docIndex = 1
+      private[this] var posIndex = 3
+      private[this] val numDocs = postings(0)
 
       def currentDocId: Int = postings(docIndex)
       def currentFrequency: Int = postings(docIndex + 1)
-      def currentScore: Float = scorer(currentFrequency, currentDocId, numDocs)
+      def currentScore: Float = scorer(currentFrequency, numDocs)
       def currentPosition: Int = postings(posIndex)
 
       override def toString(): String =
@@ -196,8 +206,8 @@ final class PositionalPostingsList private[internal] (private val postings: Arra
 
 }
 object PositionalPostingsList {
-  import scodec.{Codec, codecs}
-  import scodec.codecs._
+  import scodec.{codecs, Codec}
+  import scodec.codecs.*
   import pink.cozydev.protosearch.codecs.IndexCodecs
 
   val codec: Codec[PositionalPostingsList] = {
@@ -207,24 +217,26 @@ object PositionalPostingsList {
       .arrayOfN(codecs.vint, codecs.vint)
       .xmap(
         arr => new PositionalPostingsList(arr),
-        p => p.postings,
+        p => p.postings
       )
   }
 }
 
 final class PositionalPostingsBuilder {
-  // TODO do we want to encode the number of doc matches?
-
   // cat ->            // "cat" appears in 2 documents
   // 4, 3, 7, 12, 47   // doc 4, 3 occurrences at positions 7, 12, and 47
   // 7, 1, 3           // doc 7, 1 occurrence at position 3
   // cat array:
-  // 4, 3, 7, 12, 47, 7, 1, 3
+  // 2, 4, 3, 7, 12, 47, 7, 1, 3
+
   private[this] var buffer = new Array[Int](16)
-  private[this] var length = 0
+  // Start length at 1 to account for hold numDocs in 0th position of array at the end
+  private[this] var length = 1
 
   // Keeps track of the current document ID
   private[this] var currentDocId = -1
+
+  private[this] var numDocs = 0
 
   // Keeps track of the index for the current document's term frequency
   private[this] var freqIndex = -1
@@ -239,6 +251,7 @@ final class PositionalPostingsBuilder {
       length += 1
     } else {
       // new doc, set docId, freq, first position
+      numDocs += 1
       currentDocId = docId
       buffer(length) = docId
       freqIndex = length + 1
@@ -257,7 +270,9 @@ final class PositionalPostingsBuilder {
     }
 
   def toPositionalPostingsList: PositionalPostingsList = {
-    require(length > 0, "Cannot make empty PositionalPostingsList")
-    new PositionalPostingsList(buffer.slice(0, length))
+    require(length > 1, "Cannot make empty PositionalPostingsList")
+    val slice = buffer.slice(0, length)
+    slice(0) = numDocs
+    new PositionalPostingsList(slice)
   }
 }

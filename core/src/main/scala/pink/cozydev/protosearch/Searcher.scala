@@ -21,10 +21,10 @@ import pink.cozydev.protosearch.highlight.FragmentFormatter
 import pink.cozydev.protosearch.internal.QueryIteratorSearch
 
 final case class Searcher(
-    multiIndex: MultiIndex,
-    highlighter: FirstMatchHighlighter,
+  multiIndex: MultiIndex,
+  highlighter: FirstMatchHighlighter
 ) {
-  private val scorer = ScoreFunction.tfIdf
+  private val scorer = ScoreFunction.tfIdf(multiIndex.numDocs)
   private val indexSearcher = QueryIteratorSearch(multiIndex, scorer)
   private val queryAnalyzer = multiIndex.schema.queryAnalyzer(multiIndex.schema.defaultField)
   private val ord = Ordering[(Float, Int)].on[(Int, Float)](idScore => (-idScore._2, idScore._1))
@@ -38,11 +38,17 @@ final case class Searcher(
       hitBuilder(request).flatMap(hitBldr =>
         indexSearcher
           .scoredSearch(q)
-          .map(ds => ds.toList.sorted(ord).map(hitBldr))
+          .map { ds =>
+            val arr = ds.toArray
+            java.util.Arrays.sort(arr, ord)
+            val from = math.min(request.skip, arr.size)
+            val until = math.min(request.skip + request.size, arr.size)
+            arr.slice(from, until).iterator.map(hitBldr).toList
+          }
       )
     )
     getHits match {
-      case Left(err) => SearchFailure(err)
+      case Left(err)   => SearchFailure(err)
       case Right(hits) => SearchSuccess(hits)
     }
   }
@@ -81,7 +87,7 @@ final case class Searcher(
 }
 object Searcher {
   private val defaultHighlighter =
-    FirstMatchHighlighter(FragmentFormatter(100, "<b>", "</b>"))
+    FirstMatchHighlighter(FragmentFormatter("<b>", "</b>"), 100)
 
   def default(index: MultiIndex): Searcher =
     Searcher(index, defaultHighlighter)
