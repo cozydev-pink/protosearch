@@ -21,9 +21,6 @@ import pink.cozydev.protosearch.MultiIndex
 import cats.effect.IO
 import laika.api.Transformer
 import laika.api.config.ConfigBuilder
-import laika.ast.Path
-import laika.config.SyntaxHighlighting
-import laika.format.Markdown
 import laika.ast.{Document, Paragraph, Path, RootElement, Text}
 import laika.config.SyntaxHighlighting
 import laika.format.Markdown
