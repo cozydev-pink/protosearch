@@ -23,7 +23,8 @@ import laika.api.format.{BinaryPostProcessor, Formatter, RenderFormat, TwoPhaseR
 import laika.ast.*
 import laika.io.model.{BinaryOutput, RenderedTreeRoot}
 import laika.api.builder.OperationConfig
-import laika.api.config.Config
+import laika.api.config.{Config, ConfigValue}
+import laika.api.config.ConfigValue.*
 import laika.theme.Theme
 import java.io.OutputStream
 import pink.cozydev.protosearch.{Field, IndexBuilder, MultiIndex}
@@ -35,10 +36,39 @@ import pink.cozydev.protosearch.analysis.Analyzer
  * @param excludePaths
  *   A list of `Path`s to exclude from the index.
  */
-class IndexFormat(val excludePaths: List[Path])
+class IndexFormat(val configKeys: List[String], val excludePaths: List[Path])
     extends TwoPhaseRenderFormat[Formatter, BinaryPostProcessor.Builder] {
 
   override def description: String = "Protosearch Index"
+
+  val analyzer = Analyzer.default.withLowerCasing
+
+  val baseFields: List[(Field, RenderedDocument => String)] = List(
+    (Field("body", analyzer, true, true, true), d => d.content),
+    (Field("title", analyzer, true, true, true), d => renderTitle(d.title, d.path)),
+    (Field("path", analyzer, true, true, false), d => renderPath(d))
+  )
+
+  val configFields: List[(Field, RenderedDocument => String)] = configKeys.map { key =>
+    val field = Field(key, analyzer, true, true, false)
+    val getter: RenderedDocument => String = d =>
+      d.config
+        .getOpt[ConfigValue](key)
+        .map {
+          case Some(value) => renderConfigValue(value)
+          case None        => "" // sadly we don't really support optional values yet
+        }
+        .getOrElse("") // further sadness: we don't really support errors
+    (field, getter)
+  }
+
+  def renderConfigValue(value: ConfigValue): String = value match {
+    case sv: SimpleValue    => sv.render
+    case ArrayValue(values) => values.map(renderConfigValue).mkString(" ")
+    case _                  => "" // because we can't return None yet
+  }
+
+  val allFields: List[(Field, RenderedDocument => String)] = baseFields ++ configFields
 
   def interimFormat: RenderFormat[Formatter] = Plaintext
 
@@ -58,8 +88,7 @@ class IndexFormat(val excludePaths: List[Path])
           output: BinaryOutput[F],
           config: OperationConfig
         ): F[Unit] = {
-          val analyzer = Analyzer.default.withLowerCasing
-          val docs = excludePaths match {
+          val docs1 = excludePaths match {
             case Nil => result.allDocuments
             // rendered documents have .txt extension, because they're now "plaintext" so we compare with stripped suffixes
             case one :: Nil =>
@@ -69,19 +98,20 @@ class IndexFormat(val excludePaths: List[Path])
                 paths.exists(p => d.path.withoutSuffix.isSubPath(p.withoutSuffix))
               )
           }
-          val index = IndexBuilder
-            .of[RenderedDocument](
-              (Field("body", analyzer, true, true, true), _.content),
-              (Field("title", analyzer, true, true, true), d => renderTitle(d.title, d.path)),
-              (Field("path", analyzer, true, true, false), d => renderPath(d))
-            )
-            .fromList(docs.toList)
+          val docs = filterExcluded(docs1.toList)
 
-          val indexBytes = MultiIndex.codec
-            .encode(index)
-            .map(_.bytes)
-            .toEither
-            .leftMap(err => new Throwable(err.message))
+          val indexBldr = IndexBuilder
+            .of[RenderedDocument](allFields.head, allFields.tail: _*)
+
+          val index = docs.map(ds => indexBldr.fromList(ds))
+
+          val indexBytes = index.flatMap(idx =>
+            MultiIndex.codec
+              .encode(idx)
+              .map(_.bytes)
+              .toEither
+              .leftMap(err => new Throwable(err.message))
+          )
           val bytes: Stream[F, Byte] = fs2.Stream
             .fromEither(indexBytes)
             .flatMap(bv => Stream.chunk(Chunk.byteVector(bv)))
@@ -97,6 +127,15 @@ class IndexFormat(val excludePaths: List[Path])
 
   }
 
+  private def filterExcluded(
+    docs: List[RenderedDocument]
+  ): Either[Throwable, List[RenderedDocument]] =
+    docs
+      .filterA(_.config.get[Boolean]("protosearch.exclude", false).map(excluded => !excluded))
+      .leftMap(error =>
+        new Throwable(s"Protosearch 'protosearch.exclude' config error: ${error.message}")
+      )
+
   private def renderTitle(title: Option[SpanSequence], path: Path): String =
     title match {
       case Some(span) => span.extractText
@@ -109,12 +148,14 @@ class IndexFormat(val excludePaths: List[Path])
 }
 object IndexFormat {
   /* Laika binary format for protosearch index of all docs in a Laika site */
-  val default: IndexFormat = new IndexFormat(Nil)
+  val default: IndexFormat = new IndexFormat(Nil, Nil)
+
+  def withConfigKeys(keys: List[String]): IndexFormat = new IndexFormat(keys, Nil)
 
   /**
    * Laika binary format for protosearch index of docs in a Laika site.
    * @param excludePaths
    *   A list of `Path`s to exlude from the index.
    */
-  def apply(excludePaths: List[Path]): IndexFormat = new IndexFormat(excludePaths)
+  def apply(excludePaths: List[Path]): IndexFormat = new IndexFormat(Nil, excludePaths)
 }
