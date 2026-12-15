@@ -88,7 +88,7 @@ class IndexFormat(val configKeys: List[String], val excludePaths: List[Path])
           output: BinaryOutput[F],
           config: OperationConfig
         ): F[Unit] = {
-          val docs = excludePaths match {
+          val docs1 = excludePaths match {
             case Nil => result.allDocuments
             // rendered documents have .txt extension, because they're now "plaintext" so we compare with stripped suffixes
             case one :: Nil =>
@@ -98,16 +98,20 @@ class IndexFormat(val configKeys: List[String], val excludePaths: List[Path])
                 paths.exists(p => d.path.withoutSuffix.isSubPath(p.withoutSuffix))
               )
           }
+          val docs = filterExcluded(docs1.toList)
 
-          val index = IndexBuilder
+          val indexBldr = IndexBuilder
             .of[RenderedDocument](allFields.head, allFields.tail: _*)
-            .fromList(docs.toList)
 
-          val indexBytes = MultiIndex.codec
-            .encode(index)
-            .map(_.bytes)
-            .toEither
-            .leftMap(err => new Throwable(err.message))
+          val index = docs.map(ds => indexBldr.fromList(ds))
+
+          val indexBytes = index.flatMap(idx =>
+            MultiIndex.codec
+              .encode(idx)
+              .map(_.bytes)
+              .toEither
+              .leftMap(err => new Throwable(err.message))
+          )
           val bytes: Stream[F, Byte] = fs2.Stream
             .fromEither(indexBytes)
             .flatMap(bv => Stream.chunk(Chunk.byteVector(bv)))
@@ -122,6 +126,15 @@ class IndexFormat(val configKeys: List[String], val excludePaths: List[Path])
       })
 
   }
+
+  private def filterExcluded(
+    docs: List[RenderedDocument]
+  ): Either[Throwable, List[RenderedDocument]] =
+    docs
+      .filterA(_.config.get[Boolean]("protosearch.exclude", false).map(excluded => !excluded))
+      .leftMap(error =>
+        new Throwable(s"Protosearch 'protosearch.exclude' config error: ${error.message}")
+      )
 
   private def renderTitle(title: Option[SpanSequence], path: Path): String =
     title match {
