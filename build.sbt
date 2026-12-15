@@ -25,7 +25,7 @@ val Scala212 = "2.12.21"
 
 val Scala213 = "2.13.18"
 
-val Scala3 = "3.3.8"
+val Scala3 = "3.3.9"
 
 ThisBuild / crossScalaVersions := Seq(Scala212, Scala213, Scala3)
 ThisBuild / scalaVersion := Scala212 // the default Scala
@@ -37,13 +37,13 @@ ThisBuild / githubWorkflowBuildMatrixAdditions ~= { matrix =>
   matrix + ("project" -> (matrix("project") :+ "plugin"))
 }
 
-val catsEffectV = "3.7.0"
+val catsEffectV = "3.7.1"
 val catsV = "2.13.0"
-val fs2V = "3.13.0"
+val fs2V = "3.16.0"
 val laikaV = "1.3.2"
-val lucilleV = "0.0.4"
-val munitCatsEffectV = "2.2.0"
-val munitV = "1.3.4"
+val lucilleV = "0.0.5"
+val munitCatsEffectV = "2.2.1"
+val munitV = "1.3.6"
 val scalajsDomV = "2.8.1"
 def scodecV(scalaV: String) = if (scalaV.startsWith("2.")) "1.11.11" else "2.3.3"
 val scalametaV = "4.13.4"
