@@ -37,7 +37,7 @@ ThisBuild / githubWorkflowBuildMatrixAdditions ~= { matrix =>
   matrix + ("project" -> (matrix("project") :+ "plugin"))
 }
 
-val catsEffectV = "3.7.1"
+val catsEffectV = "3.7.2"
 val catsV = "2.13.0"
 val fs2V = "3.16.0"
 val laikaV = "1.3.2"
